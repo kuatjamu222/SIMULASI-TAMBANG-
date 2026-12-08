@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simulasi Tambang Batubara</title>
+<meta name="description" content="Simulasi produksi, umur tambang, dan ekonomi tambang batubara open pit.">
+<meta name="theme-color" content="#0f3b46">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>Simulasi Tambang Batubara</h1>
+    <p id="sub">Open pit · excavator–dump truck</p>
+  </div>
+  <div class="tools">
+    <button id="btn-reset" type="button">Kembalikan nilai awal</button>
+    <button id="btn-export" type="button">Simpan JSON</button>
+    <button id="btn-import" type="button">Buka JSON</button>
+    <button id="btn-png" type="button">Unduh grafik PNG</button>
+    <input id="file-import" type="file" accept="application/json,.json" hidden>
+  </div>
+</header>
+
+<main>
+  <aside class="legend" aria-label="Keterangan sel">
+    <span class="k k-in"></span> Sel putih bergaris kuning: input, boleh diubah
+    <span class="k k-calc"></span> Sel abu-abu bergaris: hasil rumus, terkunci
+  </aside>
+
+  <section class="summary" id="summary" aria-live="polite"></section>
+  <div id="sections"></div>
+
+  <section class="block">
+    <h2>8. Proyeksi 12 bulan</h2>
+    <p class="note">Produksi berhenti otomatis saat cadangan habis. Laba = pendapatan − biaya variabel − biaya tetap.</p>
+    <canvas id="chart" height="320" aria-label="Grafik laba bulanan dan laba kumulatif"></canvas>
+    <div class="scroll"><table class="proj" id="proj"></table></div>
+  </section>
+</main>
+<footer>Data tersimpan di peramban ini (localStorage). Rumus ada di <code>app.js</code>.</footer>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
