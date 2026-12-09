@@ -1,7 +1,7 @@
 {
   "name": "Simulasi Tambang Batubara",
   "short_name": "SimTambang",
-  "description": "Simulasi produksi, umur tambang, dan ekonomi tambang batubara open pit.",
+  "description": "Simulasi pemilihan alat, biaya penambangan, harga batubara, dan BESR.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

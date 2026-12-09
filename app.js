@@ -1,226 +1,187 @@
 'use strict';
-/* Simulasi Tambang Batubara — semua rumus ada di FORMULAS dan dibekukan (Object.freeze).
-   Sel hasil rumus ditampilkan sebagai <output> (tidak bisa diketik). Hanya data input yang bisa diubah. */
-const KEY = 'simtambang.v1';
+/* Simulasi Tambang Batubara — tampilan, penyimpanan, dan ekspor Excel. Rumus: engine.js; model sel: model.json */
+const KEY = 'simtambang.v2';
 const $ = s => document.querySelector(s);
-const nf = (n, d = 0) => Number.isFinite(n) ? n.toLocaleString('id-ID', {minimumFractionDigits: d, maximumFractionDigits: d}) : '–';
-const rp = n => 'Rp ' + nf(n);
-const rpM = n => 'Rp ' + nf(n / 1e9, 2) + ' M'; // M = miliar
+const el = (t, c, h) => { const e = document.createElement(t); if (c) e.className = c; if (h != null) e.innerHTML = h; return e; };
+const H = Engine;
+let MODEL, WB, ACTIVE = 'Ringkasan'; const CALC = [], PANELS = {}; // {el, sh, a, fi}
+const NOTES = {
+  'Harga Batubara': 'Catatan: rumus HPB perusahaan (sel H23) pada Excel asli rusak (#REF! pada nama HPB_limaA/HPB_limaB/HPB_empat). Di sini diganti dengan rumus HPB marker yang sama dengan tabel di atasnya, dihitung dengan kualitas batubara perusahaan (CV, TM, TS, Ash; FKA dipakai bila CV < 4.300).',
+  'Daftar': 'Data acuan kepadatan material serta kapasitas loader dan hauler. Di Excel asli sheet ini tersembunyi.',
+  'Alat': 'Sel putih bergaris kuning: input. Sel abu-abu bergaris biru: hasil rumus (terkunci). Pilih tipe loader dan hauler lewat daftar pilihan.'
+};
 
-// d = jumlah desimal; t = teks rumus yang ditampilkan; f = fungsi hitung; kind: 'text' | 'rp'
-const FORMULAS = Object.freeze([
-  {id: 'jam_op', s: 'waktu', l: 'Jam operasi efektif per hari', u: 'jam', d: 2, t: 'shift × jam/shift × PA', f: v => v.shift_hari * v.jam_shift * v.pa},
-
-  {id: 'exc_q', s: 'excavator', l: 'Produktivitas 1 excavator', u: 'BCM/jam', d: 1, t: '3600/CT × bucket × fill × SF × eff', f: v => 3600 / v.exc_ct * v.bucket * v.fill * v.sf * v.eff},
-  {id: 'exc_total', s: 'excavator', l: 'Produktivitas seluruh excavator', u: 'BCM/jam', d: 1, t: 'produktivitas × jumlah unit', f: v => v.exc_q * v.exc_n},
-
-  {id: 'pass', s: 'truk', l: 'Jumlah pengisian bucket per truk', u: 'kali', d: 0, t: 'ceil(vessel / (bucket × fill))', f: v => Math.ceil(v.vessel / (v.bucket * v.fill))},
-  {id: 't_muat', s: 'truk', l: 'Waktu muat', u: 'menit', d: 2, t: 'pengisian × CT excavator / 60', f: v => v.pass * v.exc_ct / 60},
-  {id: 't_isi', s: 'truk', l: 'Waktu angkut bermuatan', u: 'menit', d: 2, t: 'jarak / kecepatan isi × 60', f: v => v.jarak / v.v_isi * 60},
-  {id: 't_kosong', s: 'truk', l: 'Waktu kembali kosong', u: 'menit', d: 2, t: 'jarak / kecepatan kosong × 60', f: v => v.jarak / v.v_kosong * 60},
-  {id: 't_ct', s: 'truk', l: 'Cycle time truk', u: 'menit', d: 2, t: 'muat + isi + dumping + kosong + spotting', f: v => v.t_muat + v.t_isi + v.t_dump + v.t_kosong + v.t_spot},
-  {id: 'trk_q', s: 'truk', l: 'Produktivitas 1 truk', u: 'BCM/jam', d: 1, t: '60/CT × vessel × SF × eff', f: v => 60 / v.t_ct * v.vessel * v.sf * v.eff},
-  {id: 'trk_total', s: 'truk', l: 'Produktivitas seluruh truk', u: 'BCM/jam', d: 1, t: 'produktivitas × jumlah unit', f: v => v.trk_q * v.trk_n},
-  {id: 'trk_butuh', s: 'truk', l: 'Truk dibutuhkan agar seimbang dengan excavator', u: 'unit', d: 0, t: 'ceil(excavator total / produktivitas 1 truk)', f: v => Math.ceil(v.exc_total / v.trk_q)},
-  {id: 'mf', s: 'truk', l: 'Match factor (MF)', u: '', d: 2, t: '(truk × waktu muat) / (excavator × CT truk)', f: v => v.trk_n * v.t_muat / (v.exc_n * v.t_ct)},
-
-  {id: 'q_arm', s: 'produksi', l: 'Kapasitas armada (terbatas)', u: 'BCM/jam', d: 1, t: 'min(excavator total, truk total)', f: v => Math.min(v.exc_total, v.trk_total)},
-  {id: 'pembatas', s: 'produksi', l: 'Alat pembatas produksi', u: '', kind: 'text', t: 'alat dengan kapasitas lebih kecil', f: v => v.exc_total < v.trk_total ? 'Excavator' : 'Dump truck'},
-  {id: 'mat_hari', s: 'produksi', l: 'Material tergali per hari', u: 'BCM', d: 0, t: 'kapasitas armada × jam operasi', f: v => v.q_arm * v.jam_op},
-  {id: 'ton_hari', s: 'produksi', l: 'Produksi batubara per hari', u: 'ton', d: 0, t: 'material / (SR + 1/densitas)', f: v => v.mat_hari / (v.sr + 1 / v.dens)},
-  {id: 'ob_hari', s: 'produksi', l: 'Overburden per hari', u: 'BCM', d: 0, t: 'ton/hari × SR', f: v => v.ton_hari * v.sr},
-  {id: 'ton_bulan', s: 'produksi', l: 'Produksi batubara per bulan', u: 'ton', d: 0, t: 'ton/hari × hari kerja', f: v => v.ton_hari * v.hari_bulan},
-  {id: 'ob_bulan', s: 'produksi', l: 'Overburden per bulan', u: 'BCM', d: 0, t: 'OB/hari × hari kerja', f: v => v.ob_hari * v.hari_bulan},
-
-  {id: 'tertambang', s: 'geologi', l: 'Batubara dapat ditambang', u: 'ton', d: 0, t: 'sumber daya × recovery', f: v => v.reserve * v.recovery / 100},
-  {id: 'umur_bln', s: 'geologi', l: 'Umur tambang', u: 'bulan', d: 1, t: 'dapat ditambang / produksi per bulan', f: v => v.tertambang / v.ton_bulan},
-  {id: 'umur_thn', s: 'geologi', l: 'Umur tambang', u: 'tahun', d: 2, t: 'umur bulan / 12', f: v => v.umur_bln / 12},
-
-  {id: 'rev', s: 'ekonomi', l: 'Pendapatan per bulan', u: 'Rp', d: 0, kind: 'rp', t: 'ton × harga × kurs', f: v => v.ton_bulan * v.harga * v.kurs},
-  {id: 'royalti', s: 'ekonomi', l: 'Royalti', u: 'Rp', d: 0, kind: 'rp', t: 'pendapatan × royalti%', f: v => v.rev * v.roy / 100},
-  {id: 'c_ob', s: 'ekonomi', l: 'Biaya pengupasan overburden', u: 'Rp', d: 0, kind: 'rp', t: 'OB bulan × Rp/BCM', f: v => v.ob_bulan * v.biaya_ob},
-  {id: 'c_coal', s: 'ekonomi', l: 'Biaya penggalian batubara', u: 'Rp', d: 0, kind: 'rp', t: 'ton × Rp/ton', f: v => v.ton_bulan * v.biaya_coal},
-  {id: 'c_haul', s: 'ekonomi', l: 'Biaya angkut & pelabuhan', u: 'Rp', d: 0, kind: 'rp', t: 'ton × Rp/ton', f: v => v.ton_bulan * v.biaya_haul},
-  {id: 'c_total', s: 'ekonomi', l: 'Total biaya per bulan', u: 'Rp', d: 0, kind: 'rp', t: 'royalti + OB + coal + angkut + tetap', f: v => v.royalti + v.c_ob + v.c_coal + v.c_haul + v.tetap},
-  {id: 'laba', s: 'ekonomi', l: 'Laba operasi per bulan', u: 'Rp', d: 0, kind: 'rp', t: 'pendapatan − total biaya', f: v => v.rev - v.c_total},
-  {id: 'margin', s: 'ekonomi', l: 'Margin laba', u: '%', d: 1, t: 'laba / pendapatan × 100', f: v => v.laba / v.rev * 100},
-  {id: 'cogs', s: 'ekonomi', l: 'Biaya per ton batubara', u: 'Rp/ton', d: 0, t: 'total biaya / ton', f: v => v.c_total / v.ton_bulan},
-  {id: 'bep_sr', s: 'ekonomi', l: 'Stripping ratio titik impas (BESR)', u: 'BCM/ton', d: 2, t: '(harga×kurs×(1−roy) − coal − angkut) / Rp per BCM', f: v => (v.harga * v.kurs * (1 - v.roy / 100) - v.biaya_coal - v.biaya_haul) / v.biaya_ob},
-  {id: 'status', s: 'ekonomi', l: 'Status kelayakan bulanan', u: '', kind: 'text', t: 'laba ≥ 0 dan SR ≤ BESR', f: v => (v.laba >= 0 && v.sr <= v.bep_sr) ? 'Layak' : 'Tidak layak'}
-].map(Object.freeze));
-
-let DATA, state = {};
-
-function compute(inp) {
-  const v = Object.assign({}, inp);
-  for (const f of FORMULAS) v[f.id] = f.f(v);
-  return v;
+// ---------- format angka ----------
+const fcache = new Map();
+function fi(f) {
+  if (!f || f === 'General' || f === '@') return {g: 1};
+  if (fcache.has(f)) return fcache.get(f);
+  const p = f.split(';')[0], m = /\.(0+)/.exec(p), q = /"([^"]+)"/.exec(p);
+  const o = {pct: p.includes('%'), dec: m ? m[1].length : 0, sfx: q ? q[1] : '', sci: /E\+0/.test(p)};
+  fcache.set(f, o); return o;
+}
+const nf = (n, d) => n.toLocaleString('id-ID', {minimumFractionDigits: d, maximumFractionDigits: d});
+function show(v, f) {
+  if (v === null || v === undefined) return '';
+  if (H.isErr(v)) return v.code;
+  if (typeof v === 'boolean') return v ? 'BENAR' : 'SALAH';
+  if (typeof v === 'string') return v;
+  const o = fi(f);
+  if (o.g) return Number.isInteger(v) ? nf(v, 0) : nf(v, 0).length > 0 ? v.toLocaleString('id-ID', {maximumFractionDigits: 6}) : String(v);
+  if (o.sci) return v.toExponential(2);
+  if (o.pct) return nf(v * 100, o.dec) + '%';
+  return nf(v, o.dec) + (o.sfx ? ' ' + o.sfx : '');
 }
 
-function proyeksi(v) {
-  // biaya variabel per ton = royalti + OB + coal + angkut
-  const vc = v.harga * v.kurs * v.roy / 100 + v.sr * v.biaya_ob + v.biaya_coal + v.biaya_haul;
-  let sisa = v.tertambang, kum = 0;
-  const rows = [];
-  for (let m = 1; m <= 12; m++) {
-    const ton = Math.max(0, Math.min(v.ton_bulan, sisa));
-    sisa -= ton;
-    const rev = ton * v.harga * v.kurs;
-    const biaya = ton > 0 ? ton * vc + v.tetap : 0;
-    const laba = rev - biaya;
-    kum += laba;
-    rows.push({m, ton, ob: ton * v.sr, rev, biaya, laba, kum, sisa});
+// ---------- membangun tabel sheet ----------
+function styleOf(d) { return MODEL.styles[d.s] || {}; }
+function applyStyle(td, st) {
+  if (st.b) td.style.fontWeight = '600'; if (st.i) td.style.fontStyle = 'italic';
+  if (st.f) td.style.background = '#' + st.f; if (st.c) td.style.color = '#' + st.c; if (st.a) td.style.textAlign = st.a;
+}
+function options(kind) {
+  const sh = MODEL.sheets.find(s => s.id === 'Daftar'), out = [];
+  const col = kind === 'loader' ? 'G' : 'M', last = kind === 'loader' ? 44 : 26;
+  for (let r = 3; r <= last; r++) { const d = sh.cells[col + r]; if (d && d.v) out.push(d.v); }
+  return out;
+}
+function buildSheet(sh) {
+  const [r1, c1, r2, c2] = sh.box, wrap = el('div', 'sheet'); wrap.dataset.sheet = sh.id; wrap.hidden = true; PANELS[sh.id] = wrap;
+  if (NOTES[sh.id]) wrap.append(el('p', 'note', NOTES[sh.id]));
+  const sc = el('div', 'scroll'), tb = el('table', 'grid'), cg = document.createElement('colgroup');
+  for (let c = c1; c <= c2; c++) { const col = document.createElement('col'); col.style.width = Math.round((sh.cols[H.colName(c)] || 10) * 7.2) + 'px'; cg.append(col); }
+  tb.append(cg);
+  const skip = new Set(), span = {};
+  sh.merges.forEach(m => { const [a, b] = m.split(':'), A = /([A-Z]+)(\d+)/.exec(a), B = /([A-Z]+)(\d+)/.exec(b);
+    span[a] = [+B[2] - +A[2] + 1, H.colNum(B[1]) - H.colNum(A[1]) + 1];
+    for (let r = +A[2]; r <= +B[2]; r++) for (let c = H.colNum(A[1]); c <= H.colNum(B[1]); c++) if (r + ',' + c !== A[2] + ',' + H.colNum(A[1])) skip.add(H.colName(c) + r); });
+  let prevBlank = false;
+  for (let r = r1; r <= r2; r++) {
+    let any = false; for (let c = c1; c <= c2; c++) if (sh.cells[H.colName(c) + r]) { any = true; break; }
+    if (!any) { if (!prevBlank) { const tr = el('tr', 'sp'); tr.append(el('td')); tb.append(tr); } prevBlank = true; continue; }
+    prevBlank = false; const tr = el('tr');
+    for (let c = c1; c <= c2; c++) {
+      const a = H.colName(c) + r; if (skip.has(a)) continue;
+      const d = sh.cells[a], td = el('td'); if (span[a]) { td.rowSpan = span[a][0]; td.colSpan = span[a][1]; }
+      if (d) {
+        const f = MODEL.fmts[d.n || 0];
+        if (!d.k) applyStyle(td, styleOf(d));
+        else if (d.k === 'label') { td.className = 'lb'; applyStyle(td, styleOf(d)); td.textContent = typeof d.v === 'number' ? show(d.v, f) : d.v; }
+        else if (d.k === 'calc') { const o = document.createElement('output'); o.title = 'Terkunci (hasil rumus): =' + d.f; td.className = 'cl'; td.append(o); CALC.push({el: o, sh: sh.id, a, f}); }
+        else td.append(inputFor(sh, a, d, f));
+        if (d.s && styleOf(d).f && d.k === 'calc') td.style.background = '';
+      }
+      tr.append(td);
+    }
+    tb.append(tr);
   }
-  return rows;
+  sc.append(tb); wrap.append(sc); return wrap;
 }
-
-const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
-
-function build() {
-  $('#sub').textContent = `${DATA.judul} · versi ${DATA.versi}`;
-  const root = $('#sections');
-  root.innerHTML = '';
-  DATA.sections.forEach(s => {
-    const sec = el('section', 'block', `<h2>${s.title}</h2><p class="note">${s.note || ''}</p>`);
-    const tb = el('table');
-    DATA.inputs.filter(i => i.s === s.id).forEach(i => {
-      const tr = el('tr');
-      tr.append(el('th', '', `${i.l}${i.hint ? `<small>${i.hint}</small>` : ''}`));
-      tr.firstChild.scope = 'row';
-      const td = el('td'), inp = el('input');
-      inp.id = 'in-' + i.id;
-      inp.type = i.type === 'text' ? 'text' : 'number';
-      if (inp.type === 'number') { inp.min = i.min; inp.max = i.max; inp.step = i.step; inp.inputMode = 'decimal'; }
-      inp.value = state[i.id];
-      inp.setAttribute('aria-label', i.l);
-      inp.addEventListener('input', () => onInput(i, inp));
-      td.append(inp);
-      tr.append(td, el('td', 'u', i.u), el('td', 'rm', 'Input (bisa diubah)'));
-      tb.append(tr);
-    });
-    FORMULAS.filter(f => f.s === s.id).forEach(f => {
-      const tr = el('tr');
-      tr.append(el('th', '', f.l));
-      tr.firstChild.scope = 'row';
-      const td = el('td'), out = document.createElement('output');
-      out.id = 'out-' + f.id;
-      out.title = 'Terkunci. Rumus: ' + f.t;
-      td.append(out);
-      tr.append(td, el('td', 'u', f.u), el('td', 'rm', '🔒 ' + f.t));
-      tb.append(tr);
-    });
-    sec.append(tb);
-    root.append(sec);
-  });
-}
-
-function onInput(i, inp) {
-  if (i.type === 'text') { state[i.id] = inp.value; }
-  else {
-    const n = parseFloat(inp.value);
-    if (!Number.isFinite(n) || n < i.min || n > i.max) { inp.setCustomValidity(`Isi angka ${nf(i.min, 2)} – ${nf(i.max, 0)}`); inp.reportValidity(); return; }
-    inp.setCustomValidity('');
-    state[i.id] = n;
+function inputFor(sh, a, d, f) {
+  const key = sh.id + '!' + a, o = fi(f), cur = () => WB.get(sh.id, a);
+  let inp;
+  if (d.k === 'select') {
+    inp = el('select'); options(d.o).forEach(v => inp.append(new Option(v, v))); inp.value = cur();
+    inp.onchange = () => commit(sh.id, a, inp.value);
+  } else if (d.k === 'text') {
+    inp = el('input'); inp.type = 'text'; inp.value = cur() ?? ''; inp.oninput = () => commit(sh.id, a, inp.value);
+  } else {
+    inp = el('input'); inp.type = 'number'; inp.step = 'any'; inp.min = 0; inp.inputMode = 'decimal';
+    const toShow = v => o.pct ? +(v * 100).toFixed(8) : v; inp.value = toShow(cur());
+    inp.oninput = () => { const n = parseFloat(inp.value); if (!Number.isFinite(n) || n < 0) { inp.setCustomValidity('Isi angka 0 atau lebih'); inp.reportValidity(); return; } inp.setCustomValidity(''); commit(sh.id, a, o.pct ? n / 100 : n); };
+    if (o.pct) inp.title = 'Dalam persen (%)'; else if (o.sfx) inp.title = 'Satuan: ' + o.sfx;
   }
-  save(); update();
+  inp.className = 'in'; inp.dataset.key = key; inp.setAttribute('aria-label', key); return inp;
 }
 
-function update() {
-  const v = compute(state);
-  FORMULAS.forEach(f => {
-    const o = $('#out-' + f.id), val = v[f.id];
-    if (!o) return;
-    o.textContent = f.kind === 'text' ? val : nf(val, f.d);
-    o.classList.toggle('neg', typeof val === 'number' && val < 0 || val === 'Tidak layak');
-  });
-  const tiles = [
-    ['Produksi batubara / bulan', nf(v.ton_bulan) + ' ton', ''],
-    ['Umur tambang', nf(v.umur_thn, 1) + ' tahun', ''],
-    ['Laba operasi / bulan', rpM(v.laba), v.laba >= 0 ? 'pos' : 'neg'],
-    ['Margin laba', nf(v.margin, 1) + ' %', v.margin >= 0 ? 'pos' : 'neg'],
-    ['SR aktual vs impas', `${nf(v.sr, 1)} vs ${nf(v.bep_sr, 1)}`, v.sr <= v.bep_sr ? 'pos' : 'neg'],
-    ['Pembatas produksi', v.pembatas + ` (MF ${nf(v.mf, 2)})`, '']
+// ---------- hitung & tampilkan ----------
+const stateOverrides = () => Object.fromEntries(WB.overrides);
+function commit(sh, a, v) { WB.set(sh, a, v); try { localStorage.setItem(KEY, JSON.stringify(stateOverrides())); } catch (e) {} refresh(); }
+function refresh() {
+  CALC.forEach(c => { const v = WB.get(c.sh, c.a); c.el.textContent = show(v, MODEL.fmts[MODEL.sheets.find(s => s.id === c.sh).cells[c.a].n || 0]); c.el.classList.toggle('neg', typeof v === 'number' && v < 0); });
+  summary();
+}
+const g = (s, a) => WB.get(s, a);
+function summary() {
+  const best = (row) => { const v = ['E', 'F', 'G', 'H'].map(c => g('Biaya', c + row)); let i = 0; v.forEach((x, k) => { if (typeof x === 'number' && x < v[i]) i = k; }); return i; };
+  const bc = best(198), bo = best(205), L = 'ABCD';
+  const t = [
+    ['HBA', show(g('Harga Batubara', 'D5'), '#,##0.00') + ' US$/ton'],
+    ['Price marker perusahaan', String(g('Harga Batubara', 'B23')).trim()],
+    ['HPB perusahaan', show(g('Harga Batubara', 'H23'), '#,##0.00') + ' US$/ton'],
+    ['BESR', show(g('BESR', 'F34'), '#,##0.00') + ' BCM/ton'],
+    ['SR ekonomis', show(g('BESR', 'F35'), '#,##0.00') + ' BCM/ton'],
+    ['SR rencana (OB ÷ batubara)', show(g('Alat', 'D18'), '#,##0.00')],
+    ['Kombinasi batubara termurah', 'Kombinasi ' + L[bc] + ' · ' + show(g('Biaya', 'EFGH'[bc] + 198), '#,##0.00') + ' US$/ton'],
+    ['Kombinasi OB termurah', 'Kombinasi ' + L[bo] + ' · ' + show(g('Biaya', 'EFGH'[bo] + 205), '#,##0.00') + ' US$/ton']
   ];
-  $('#summary').innerHTML = tiles.map(t => `<div class="tile ${t[2]}"><b>${t[1]}</b><span>${t[0]}</span></div>`).join('');
-  const rows = proyeksi(v);
-  $('#proj').innerHTML = '<tr><th>Bln</th><th>Batubara (ton)</th><th>OB (BCM)</th><th>Pendapatan (Rp M)</th><th>Biaya (Rp M)</th><th>Laba (Rp M)</th><th>Laba kumulatif (Rp M)</th><th>Sisa cadangan (ton)</th></tr>' +
-    rows.map(r => `<tr><td>${r.m}</td><td>${nf(r.ton)}</td><td>${nf(r.ob)}</td><td>${nf(r.rev / 1e9, 2)}</td><td>${nf(r.biaya / 1e9, 2)}</td><td>${nf(r.laba / 1e9, 2)}</td><td>${nf(r.kum / 1e9, 2)}</td><td>${nf(r.sisa)}</td></tr>`).join('');
-  drawChart(rows);
+  $('#tiles').innerHTML = t.map(x => `<div class="tile"><b>${x[1]}</b><span>${x[0]}</span></div>`).join('');
+  const rows = [
+    ['Loader batubara', 'Biaya', 10, ''], ['Hauler batubara', 'Biaya', 11, ''], ['Unit loader / hauler (batubara)', null],
+    ['Produksi dicapai (ton/tahun)', 'Biaya', 196, '#,##0'], ['Harga satuan batubara (Rp/ton)', 'Biaya', 197, '#,##0'], ['Harga satuan batubara (US$/ton)', 'Biaya', 198, '#,##0.00'],
+    ['Loader OB', 'Biaya', 14, ''], ['Hauler OB', 'Biaya', 15, ''], ['Unit loader / hauler (OB)', null, 1],
+    ['Produksi dicapai OB (BCM/tahun)', 'Biaya', 203, '#,##0'], ['Harga satuan OB (Rp/BCM)', 'Biaya', 204, '#,##0'], ['Harga satuan OB (US$/BCM)', 'Biaya', 205, '#,##0.00']
+  ];
+  let h = '<tr><th>Uraian</th>' + L.split('').map(x => `<th>Kombinasi ${x}</th>`).join('') + '</tr>';
+  rows.forEach(r => { h += `<tr><td>${r[0]}</td>` + ['E', 'F', 'G', 'H'].map(c => { let v;
+    if (r[1]) v = show(g(r[1], c + r[2]), r[3]); else v = r[2] ? g('Biaya', c + 25) + ' / ' + g('Biaya', c + 26) : g('Biaya', c + 21) + ' / ' + g('Biaya', c + 22); return `<td>${v}</td>`; }).join('') + '</tr>'; });
+  $('#cmp').innerHTML = h;
+  chart();
 }
-
-function drawChart(rows) {
-  const cv = $('#chart'), dpr = window.devicePixelRatio || 1;
-  const W = Math.max(320, cv.clientWidth || 800), H = 320;
-  cv.width = W * dpr; cv.height = H * dpr;
-  const c = cv.getContext('2d');
-  c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
-  const p = {l: 62, r: 14, t: 34, b: 32}, pw = W - p.l - p.r, ph = H - p.t - p.b;
-  const lab = rows.map(r => r.laba / 1e9), kum = rows.map(r => r.kum / 1e9);
-  const mx = Math.max(0, ...lab, ...kum), mn = Math.min(0, ...lab, ...kum), rg = (mx - mn) || 1;
-  const y = val => p.t + ph * (1 - (val - mn) / rg), bw = pw / rows.length;
-  c.font = '12px Segoe UI, sans-serif'; c.textAlign = 'right'; c.textBaseline = 'middle';
-  for (let k = 0; k <= 4; k++) {
-    const val = mn + rg * k / 4, yy = y(val);
-    c.strokeStyle = '#e3e7ea'; c.beginPath(); c.moveTo(p.l, yy); c.lineTo(W - p.r, yy); c.stroke();
-    c.fillStyle = '#4a5963'; c.fillText(nf(val, 1), p.l - 6, yy);
-  }
-  c.strokeStyle = '#14202b'; c.beginPath(); c.moveTo(p.l, y(0)); c.lineTo(W - p.r, y(0)); c.stroke();
-  rows.forEach((r, i) => {
-    const x = p.l + i * bw + bw * 0.2, h = y(0) - y(lab[i]);
-    c.fillStyle = '#c98a1b'; c.fillRect(x, Math.min(y(0), y(lab[i])), bw * 0.6, Math.abs(h));
-    c.fillStyle = '#4a5963'; c.textAlign = 'center'; c.textBaseline = 'top'; c.fillText(r.m, x + bw * 0.3, H - p.b + 8);
+function chart() {
+  const cv = $('#chart'), dpr = window.devicePixelRatio || 1, W = Math.max(320, cv.clientWidth || 700), Ht = 300;
+  cv.width = W * dpr; cv.height = Ht * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.fillStyle = '#fff'; c.fillRect(0, 0, W, Ht);
+  const cols = ['E', 'F', 'G', 'H'], coal = cols.map(x => +g('Biaya', x + 198) || 0), ob = cols.map(x => +g('Biaya', x + 205) || 0);
+  const mx = Math.max(1, ...coal, ...ob) * 1.15, p = {l: 52, r: 12, t: 34, b: 30}, pw = W - p.l - p.r, ph = Ht - p.t - p.b, y = v => p.t + ph * (1 - v / mx), gw = pw / 4;
+  c.font = '12px Segoe UI, sans-serif'; c.textBaseline = 'middle';
+  for (let k = 0; k <= 4; k++) { const v = mx * k / 4; c.strokeStyle = '#e3e7ea'; c.beginPath(); c.moveTo(p.l, y(v)); c.lineTo(W - p.r, y(v)); c.stroke(); c.fillStyle = '#4a5963'; c.textAlign = 'right'; c.fillText(nf(v, 1), p.l - 6, y(v)); }
+  cols.forEach((x, i) => {
+    const x0 = p.l + i * gw + gw * 0.15, bw = gw * 0.34;
+    [[coal[i], '#0f3b46'], [ob[i], '#c98a1b']].forEach(([v, col], j) => { c.fillStyle = col; c.fillRect(x0 + j * bw, y(v), bw - 2, y(0) - y(v)); c.fillStyle = '#14202b'; c.textAlign = 'center'; c.fillText(nf(v, 2), x0 + j * bw + bw / 2, y(v) - 8); });
+    c.fillStyle = '#14202b'; c.textAlign = 'center'; c.fillText('Kombinasi ' + 'ABCD'[i], x0 + bw, Ht - p.b + 14);
   });
-  c.strokeStyle = '#0f3b46'; c.lineWidth = 2.5; c.beginPath();
-  kum.forEach((val, i) => { const x = p.l + i * bw + bw / 2; i ? c.lineTo(x, y(val)) : c.moveTo(x, y(val)); });
-  c.stroke(); c.lineWidth = 1;
-  c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillStyle = '#c98a1b'; c.fillRect(p.l, 12, 14, 10);
-  c.fillStyle = '#14202b'; c.fillText('Laba bulanan (Rp miliar)', p.l + 20, 17);
-  c.fillStyle = '#0f3b46'; c.fillRect(p.l + 190, 16, 18, 3);
-  c.fillStyle = '#14202b'; c.fillText('Laba kumulatif', p.l + 214, 17);
+  c.textAlign = 'left'; c.fillStyle = '#0f3b46'; c.fillRect(p.l, 10, 14, 10); c.fillStyle = '#14202b'; c.fillText('Batubara (US$/ton)', p.l + 20, 15);
+  c.fillStyle = '#c98a1b'; c.fillRect(p.l + 170, 10, 14, 10); c.fillStyle = '#14202b'; c.fillText('Overburden (US$/BCM)', p.l + 190, 15);
 }
 
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
-
-function defaults() { const o = {}; DATA.inputs.forEach(i => o[i.id] = i.value); return o; }
-
-// Hanya kunci input yang dikenal diterima, kunci hasil rumus diabaikan agar rumus tidak bisa ditimpa.
-function merge(src) {
-  const o = defaults();
-  DATA.inputs.forEach(i => {
-    if (!(i.id in src)) return;
-    if (i.type === 'text') o[i.id] = String(src[i.id]);
-    else { const n = Number(src[i.id]); if (Number.isFinite(n) && n >= i.min && n <= i.max) o[i.id] = n; }
+// ---------- tab, berkas, ekspor ----------
+function tabs() {
+  const nav = $('#tabs'); nav.innerHTML = '';
+  [['Ringkasan', 'Ringkasan'], ...MODEL.sheets.map(s => [s.id, s.title])].forEach(([id, t]) => {
+    const b = el('button', 'tab', t); b.type = 'button'; b.dataset.id = id; b.setAttribute('role', 'tab'); b.onclick = () => show_(id); nav.append(b);
   });
-  return o;
+  show_(ACTIVE);
 }
-
-function download(name, blob) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+function show_(id) {
+  ACTIVE = id; document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', b.dataset.id === id));
+  $('#sh-Ringkasan').hidden = id !== 'Ringkasan'; MODEL.sheets.forEach(s => { PANELS[s.id].hidden = id !== s.id; }); if (id === 'Ringkasan') chart();
 }
-
+function download(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500); }
+function validKey(k) { const [s, a] = k.split('!'), sh = MODEL.sheets.find(x => x.id === s), d = sh && sh.cells[a]; return d && (d.k === 'input' || d.k === 'text' || d.k === 'select') ? d : null; }
+function applyOverrides(obj) { // hanya sel input yang diterima; sel rumus selalu diabaikan
+  let n = 0; for (const [k, v] of Object.entries(obj || {})) { const d = validKey(k); if (!d) continue; const [s, a] = k.split('!');
+    if (d.k === 'input') { const x = Number(v); if (Number.isFinite(x) && x >= 0) { WB.set(s, a, x); n++; } } else { WB.set(s, a, String(v)); n++; } } return n;
+}
+function rebuild() {
+  CALC.length = 0; const root = $('#sheets'); [...root.querySelectorAll('.sheet:not(#sh-Ringkasan)')].forEach(e => e.remove());
+  MODEL.sheets.forEach(s => root.append(buildSheet(s))); tabs(); refresh();
+}
 function wire() {
-  $('#btn-reset').onclick = () => { state = defaults(); save(); build(); update(); };
-  $('#btn-export').onclick = () => download('simulasi-tambang.json', new Blob([JSON.stringify({versi: DATA.versi, inputs: state}, null, 2)], {type: 'application/json'}));
-  $('#btn-import').onclick = () => $('#file-import').click();
-  $('#file-import').onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
-    try { const j = JSON.parse(await f.text()); state = merge(j.inputs || j); save(); build(); update(); }
-    catch (err) { alert('File JSON tidak valid.'); }
-    e.target.value = '';
-  };
-  $('#btn-png').onclick = () => $('#chart').toBlob(b => download('grafik-simulasi-tambang.png', b));
-  window.addEventListener('resize', () => update());
+  $('#btn-xlsx').onclick = () => download('Simulasi_Tambang_Batubara.xlsx', new Blob([XlsxWriter.buildXlsx(MODEL, WB, Engine)], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  $('#btn-json').onclick = () => download('simulasi-tambang.json', new Blob([JSON.stringify({versi: 2, input: stateOverrides()}, null, 2)], {type: 'application/json'}));
+  $('#btn-open').onclick = () => $('#file').click();
+  $('#file').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const j = JSON.parse(await f.text()); WB.reset(); const n = applyOverrides(j.input || j); localStorage.setItem(KEY, JSON.stringify(stateOverrides())); rebuild(); alert(n + ' isian dimuat.'); } catch (x) { alert('File JSON tidak valid.'); } e.target.value = ''; };
+  $('#btn-reset').onclick = () => { if (!confirm('Kembalikan semua isian ke nilai awal?')) return; WB.reset(); localStorage.removeItem(KEY); rebuild(); };
+  $('#btn-png').onclick = () => { show_('Ringkasan'); chart(); $('#chart').toBlob(b => download('grafik-biaya-satuan.png', b)); };
+  window.addEventListener('resize', () => { if (ACTIVE === 'Ringkasan') chart(); });
 }
-
 async function init() {
-  try { const r = await fetch('data.json', {cache: 'no-cache'}); if (!r.ok) throw 0; DATA = await r.json(); }
-  catch (e) { DATA = window.DATA_BAWAAN; }
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) {}
-  state = merge(saved);
-  build(); wire(); update();
+  MODEL = window.MODEL_BAWAAN;
+  if (location.protocol.startsWith('http')) { try { const r = await fetch('model.json', {cache: 'no-cache'}); if (r.ok) MODEL = await r.json(); } catch (e) {} }
+  WB = new Engine.Workbook(MODEL);
+  try { applyOverrides(JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+  wire(); rebuild();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 init();

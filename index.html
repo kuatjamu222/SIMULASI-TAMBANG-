@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Simulasi Tambang Batubara</title>
-<meta name="description" content="Simulasi produksi, umur tambang, dan ekonomi tambang batubara open pit.">
+<meta name="description" content="Simulasi pemilihan alat, biaya penambangan, harga batubara, dan BESR. Bisa diekspor ke Excel.">
 <meta name="theme-color" content="#0f3b46">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -13,38 +13,30 @@
 </head>
 <body>
 <header class="top">
-  <div>
-    <h1>Simulasi Tambang Batubara</h1>
-    <p id="sub">Open pit · excavator–dump truck</p>
-  </div>
+  <div><h1>Simulasi Tambang Batubara</h1><p>Pemilihan alat · biaya · harga batubara · BESR</p></div>
   <div class="tools">
-    <button id="btn-reset" type="button">Kembalikan nilai awal</button>
-    <button id="btn-export" type="button">Simpan JSON</button>
-    <button id="btn-import" type="button">Buka JSON</button>
+    <button id="btn-xlsx" type="button" class="primary">Ekspor ke Excel</button>
+    <button id="btn-json" type="button">Simpan JSON</button>
+    <button id="btn-open" type="button">Buka JSON</button>
     <button id="btn-png" type="button">Unduh grafik PNG</button>
-    <input id="file-import" type="file" accept="application/json,.json" hidden>
+    <button id="btn-reset" type="button">Nilai awal</button>
+    <input id="file" type="file" accept="application/json,.json" hidden>
   </div>
 </header>
-
-<main>
-  <aside class="legend" aria-label="Keterangan sel">
-    <span class="k k-in"></span> Sel putih bergaris kuning: input, boleh diubah
-    <span class="k k-calc"></span> Sel abu-abu bergaris: hasil rumus, terkunci
-  </aside>
-
-  <section class="summary" id="summary" aria-live="polite"></section>
-  <div id="sections"></div>
-
-  <section class="block">
-    <h2>8. Proyeksi 12 bulan</h2>
-    <p class="note">Produksi berhenti otomatis saat cadangan habis. Laba = pendapatan − biaya variabel − biaya tetap.</p>
-    <canvas id="chart" height="320" aria-label="Grafik laba bulanan dan laba kumulatif"></canvas>
-    <div class="scroll"><table class="proj" id="proj"></table></div>
-  </section>
+<nav id="tabs" role="tablist" aria-label="Lembar kerja"></nav>
+<main id="sheets">
+  <div class="sheet" id="sh-Ringkasan">
+    <p class="legend"><span class="k k-in"></span> Sel putih bergaris kuning: input, boleh diubah <span class="k k-calc"></span> Sel abu-abu bergaris biru: hasil rumus, terkunci</p>
+    <div id="tiles" class="tiles" aria-live="polite"></div>
+    <h2>Biaya satuan per kombinasi armada</h2>
+    <canvas id="chart" height="300" aria-label="Grafik biaya satuan batubara dan overburden per kombinasi"></canvas>
+    <div class="scroll"><table class="grid cmp" id="cmp"></table></div>
+  </div>
 </main>
-<footer>Data tersimpan di peramban ini (localStorage). Rumus ada di <code>app.js</code>.</footer>
-
-<script src="data.js"></script>
+<footer>Isian tersimpan di peramban ini. Hasil ekspor Excel membawa rumus asli; sel rumus terkunci, sel input terbuka (proteksi lembar tanpa kata sandi).</footer>
+<script src="model.js"></script>
+<script src="engine.js"></script>
+<script src="xlsx.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

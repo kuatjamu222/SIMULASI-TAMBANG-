@@ -1,32 +1,38 @@
 # Simulasi Tambang Batubara
 
-Aplikasi web (PWA) untuk mensimulasikan tambang batubara open pit: produktivitas excavator dan dump truck, produksi, umur tambang, ekonomi bulanan, dan proyeksi 12 bulan.
+Aplikasi web (PWA) berbahasa Indonesia yang meniru file Excel **Simulasi_Tambang_Batubara_1.xlsx**: pemilihan alat (loader–hauler), biaya penambangan, harga batubara (HPB), dan BESR. Hasilnya bisa **diekspor kembali ke Excel**.
 
 ## Aturan isian
-- **Input** (sel putih, garis kuning): boleh diubah. Nilai awal ada di `data.json`.
-- **Hasil rumus** (sel abu-abu, garis biru, ikon 🔒): tidak bisa diubah. Rumus ada di `app.js` (`FORMULAS`, dibekukan). File JSON yang dibuka hanya menerima kunci input; kunci hasil rumus diabaikan.
+- **Input** (sel putih bergaris kuning): boleh diubah, termasuk pilihan tipe loader/hauler.
+- **Hasil rumus** (sel abu-abu bergaris biru): terkunci. Rumusnya sama dengan Excel asli (640 rumus diuji: hasilnya identik).
+- File JSON yang dibuka hanya menerima sel input; nilai sel rumus diabaikan.
+
+## Ekspor ke Excel
+Tombol **Ekspor ke Excel** menghasilkan `Simulasi_Tambang_Batubara.xlsx` dengan 5 lembar (Alat, Biaya, Harga Batubara, BESR, Daftar; lembar Daftar tersembunyi seperti aslinya), rumus asli tetap hidup, nilai input sesuai isian di aplikasi. Sel input terbuka dan sel rumus terkunci lewat proteksi lembar (tanpa kata sandi: Review → Unprotect Sheet).
+
+## Catatan perbedaan dari Excel asli
+Rumus HPB perusahaan (`Harga Batubara!H23`) pada Excel asli rusak (`#REF!` pada nama HPB_limaA/HPB_limaB/HPB_empat), sehingga royalti, cash cost, BESR, dan SR ekonomis di Excel asli berisi error. Di aplikasi ini H23 diganti dengan rumus HPB marker yang sama dengan tabel di atasnya (H10:H17), dihitung dengan kualitas batubara perusahaan (rumus FKA dipakai bila CV < 4.300, seperti baris Ecocoal). Silakan ganti bila Anda punya rumus HPB resmi.
 
 ## Isi repositori
 | File | Fungsi |
 |---|---|
-| `index.html` | Halaman utama (buka di Chrome) |
-| `style.css` | Tampilan |
-| `app.js` | Rumus, tampilan, grafik, simpan/buka JSON |
-| `data.json` | Nilai awal dan daftar isian |
-| `data.js` | Salinan `data.json` agar bisa dibuka langsung dari file (file://) |
-| `manifest.json`, `sw.js` | PWA: bisa dipasang dan jalan offline |
-| `icons/` | Ikon PNG 192 dan 512 |
+| `index.html`, `style.css` | Halaman (buka di Chrome) |
+| `app.js` | Tampilan, simpan/buka JSON, grafik PNG, ekspor Excel |
+| `engine.js` | Mesin rumus (IF, IFERROR, INDEX, MATCH, ROUND, ROUNDUP, SUM, MIN, ...) |
+| `xlsx.js` | Penulis file .xlsx tanpa pustaka luar |
+| `model.json`, `model.js` | Seluruh sel, rumus, dan label hasil baca Excel (`model.js` = salinan agar jalan dari file://) |
+| `manifest.json`, `sw.js`, `icons/` | PWA (bisa dipasang, jalan offline) dan ikon PNG |
 | `.github/workflows/pages.yml` | Publikasi otomatis ke GitHub Pages |
+| `tools/build_model.py` | Membuat ulang `model.json` dari file Excel |
+| `tools/test.js`, `tools/export_test.js` | Uji rumus terhadap Excel asli dan uji ekspor |
 
 ## Menjalankan di GitHub
-1. Buat repositori baru di GitHub, lalu unggah semua file (termasuk folder `.github` dan `icons`).
-2. Buka **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-3. Push ke branch `main`. Alamat aplikasi: `https://NAMA-ANDA.github.io/NAMA-REPO/`.
+1. Buat repositori baru, unggah semua file (termasuk `.github`, `icons`, `tools`).
+2. Settings → Pages → Source: **GitHub Actions**.
+3. Push ke `main`. Alamat: `https://NAMA-ANDA.github.io/NAMA-REPO/`.
 
-## Menjalankan lokal
-Buka `index.html` di Chrome, atau jalankan `python3 -m http.server` lalu buka `http://localhost:8000`.
-
-## Mengubah nilai awal atau menambah isian
-Edit `data.json`, lalu jalankan ulang pembuatan `data.js`:
-`python3 -c "import json;print('window.DATA_BAWAAN = '+json.dumps(json.load(open('data.json')),ensure_ascii=False)+';')" > data.js`
-Rumus baru ditambahkan di `FORMULAS` pada `app.js`.
+## Memperbarui dari Excel baru
+```
+python3 tools/build_model.py Simulasi_Tambang_Batubara_1.xlsx .
+node tools/test.js
+```
